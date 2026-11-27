@@ -27,7 +27,7 @@ jobs:
           VITE_API_URL: ""
           VITE_BASE_PATH: "/"
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build sdist & wheel
         run: uv build
