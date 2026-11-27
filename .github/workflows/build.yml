@@ -1,0 +1,58 @@
+name: Build & Publish
+
+# Release: push a tag `vX.Y.Z` — the version is derived from the tag (hatch-vcs).
+# Publishing uses PyPI Trusted Publishing (no token): on pypi.org add a publisher
+# for this repository with workflow `build.yml` and environment `pypi`.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # tags are needed to compute the version
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: chatsaver/ui/.nvmrc
+
+      - name: Build UI
+        working-directory: chatsaver/ui
+        run: npm install && npm run build
+        env:
+          VITE_API_URL: ""
+          VITE_BASE_PATH: "/"
+
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Build sdist & wheel
+        run: uv build
+
+      - name: Smoke test the wheel
+        run: uv run --isolated --no-project --with dist/*.whl chatsaver version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment:
+      name: pypi
+      url: https://pypi.org/p/chatsaver
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
