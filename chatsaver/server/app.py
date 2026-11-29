@@ -36,6 +36,7 @@ def make_lifespan(settings: Settings, transport: httpx.AsyncBaseTransport | None
                 settings.llm_log or str(Path(settings.sessions_dir) / "llm-server.log"),
                 startup_timeout=settings.llm_startup_timeout,
                 restart=settings.llm_restart,
+                echo=settings.llm_echo,
             )
             # the model can take minutes to load: accept requests now, turns wait for `ready`
             starting = asyncio.create_task(llm.start())
@@ -71,6 +72,10 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     Base.metadata.create_all(bind=engine)
 
     app.include_router(router)
+    if settings.api_key:
+        from chatsaver.auth import RequireKey
+
+        app.add_middleware(RequireKey, key=settings.api_key)
 
     # ── Bundled UI static files ───────────────────────────────
     static_dir = _BUNDLED_STATIC

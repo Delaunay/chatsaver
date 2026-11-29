@@ -100,6 +100,42 @@ other = client.session("other-agent")  # sessions are independent, can run in pa
 
 `pip install chatsaver[client]` installs the `openai` dependency.
 
+### Relay: agents that survive the link going down
+
+chatsaver keeps the generation going when a client disconnects, but the client has to ask
+again to get it, and most agents give up after a couple of quick retries. When chatsaver is
+behind an SSH tunnel that drops (session time limit, MFA re-login, laptop sleep), run the
+relay next to the agent and point the agent at it:
+
+```bash
+chatsaver relay --upstream http://localhost:8000      # the local end of the tunnel to chatsaver
+export OPENAI_API_BASE=http://localhost:8080/v1        # the agent talks to the relay
+```
+
+- The agent's connection to the relay stays open (with `: keepalive` comments) while the relay
+  reconnects to chatsaver, for up to `--max-wait` (24h by default). Reconnections reattach
+  to the same generation (`Idempotency-Key`), and the agent receives every token exactly once.
+- If the agent gave up anyway, its retry (same request) reattaches to the same relay request.
+- Every request (prompt, answer, connection log) is saved under `~/.local/share/chatsaver/relay`.
+- `http://localhost:8080/` is a web UI: a chat that goes through the relay, the history of
+  every request with its reconnections and errors, and the link status with the up/down events.
+
+### Authentication
+
+Both work with or without a key. With no key, anyone who can connect can use them, so bind to
+`127.0.0.1` and reach them through SSH.
+
+| | key clients send | key sent further |
+|---|---|---|
+| `chatsaver serve` | `CHATSAVER_API_KEY` (or `--api-key`) | to the LLM server: `CHATSAVER_UPSTREAM_API_KEY`, or the `--api-key` found in the LLM command |
+| `chatsaver relay` | `CHATSAVER_RELAY_API_KEY` (or `--api-key`) | to chatsaver: `CHATSAVER_UPSTREAM_API_KEY`, otherwise the agent's own `Authorization` |
+
+Clients send keys as `Authorization: Bearer <key>` (what `OPENAI_API_KEY` does) or `X-Api-Key`.
+`/health` and the UI page stay open. Prefer environment variables to options: command lines
+are visible to every user of the machine in `ps`.
+
+See [the compute cluster guide](docs/usecase.md) for a complete setup over SSH with SLURM.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Node.js LTS.

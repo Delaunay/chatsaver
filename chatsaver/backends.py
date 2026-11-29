@@ -7,6 +7,8 @@ import os
 import shlex
 import signal
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -103,6 +105,7 @@ class LLMServer:
         restart: bool = True,
         health_interval: float = 10.0,
         unhealthy_after: int = 6,
+        echo: bool = True,
     ):
         self.command = command
         self.base_url = base_url
@@ -111,6 +114,7 @@ class LLMServer:
         self.restart = restart
         self.health_interval = health_interval
         self.unhealthy_after = unhealthy_after
+        self.echo = echo  # print the server's output on our stdout, as if it ran in the foreground
         self.process: subprocess.Popen | None = None
         self.restarts = 0
         self.started_at: float | None = None
@@ -139,13 +143,29 @@ class LLMServer:
         self.ready.clear()
         self.process = subprocess.Popen(
             self.command,
-            stdout=log,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},  # vLLM/SGLang: lines as they happen, not in bursts
             start_new_session=True,  # own process group, so stop() also kills the workers
         )
-        log.close()
+        self._pump = threading.Thread(target=self._copy_output, args=(self.process, log), daemon=True)
+        self._pump.start()
         self.started_at = time.time()
+
+    def _copy_output(self, process: subprocess.Popen, log) -> None:
+        """Tee the server's output (stdout + stderr) to the log file and, if ``echo``, to our stdout."""
+        with log:
+            for line in iter(process.stdout.readline, b""):
+                log.write(line)
+                log.flush()
+                if self.echo:
+                    try:
+                        sys.stdout.write(line.decode(errors="replace"))
+                        sys.stdout.flush()
+                    except (OSError, ValueError):  # stdout closed: keep logging to the file
+                        pass
+            process.stdout.close()
 
     async def wait_ready(self) -> None:
         deadline = time.monotonic() + self.startup_timeout

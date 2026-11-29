@@ -19,7 +19,9 @@ Optional, for clients that want control:
   matcher is bypassed. Use a fresh id to force a new session.
 - ``Idempotency-Key`` / ``X-Request-Id``: explicit request identity.
 
-Responses carry ``X-Chatsaver-Session`` and ``X-Chatsaver-Turn``.
+Responses carry ``X-Chatsaver-Session`` and ``X-Chatsaver-Turn``; streams also carry
+``X-Chatsaver-Offset`` (changes when the generation restarted) and send ``: keepalive``
+SSE comments while no token arrives.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from chatsaver.aio import TICK, heartbeat
 from chatsaver.store import DONE, StoreError
 
 from .sessions import engine
@@ -40,6 +43,8 @@ router = APIRouter()
 
 SESSION_HEADER = "X-Chatsaver-Session"
 SESSION_FIELD = "chatsaver_session"
+OFFSET_HEADER = "X-Chatsaver-Offset"
+KEEPALIVE = 15.0  # seconds without a token before an SSE comment is sent
 
 # hop-by-hop headers, and headers httpx/starlette recompute
 _SKIP_HEADERS = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "content-encoding"}
@@ -82,8 +87,12 @@ async def chat_completions(
     model = turn.request.get("params", {}).get("model") or eng.settings.model or "unknown"
 
     if stream:
+        # where the replay starts (event index after the last restart): a client that reconnects and
+        # sees a different offset knows the generation restarted while it was away
+        start = eng.resume_point(turn)
+        headers[OFFSET_HEADER] = str(start)
         return StreamingResponse(
-            _openai_stream(eng, turn, model, include_usage),
+            _openai_stream(eng, turn, model, include_usage, start),
             media_type="text/event-stream",
             headers={**headers, "Cache-Control": "no-cache"},
         )
@@ -110,7 +119,7 @@ async def chat_completions(
     )
 
 
-async def _openai_stream(eng, turn, model, include_usage):
+async def _openai_stream(eng, turn, model, include_usage, start=None):
     cid = _completion_id(turn)
     created = int(time.time())
 
@@ -134,7 +143,12 @@ async def _openai_stream(eng, turn, model, include_usage):
 
     yield chunk({"role": "assistant", "content": ""})
     # a reattaching client starts over: replay the current attempt only
-    async for _, event in eng.follow(turn, eng.resume_point(turn)):
+    # heartbeat: SSE comments (ignored by clients) keep idle connections (prefill, queue) visibly alive
+    async for item in heartbeat(eng.follow(turn, eng.resume_point(turn) if start is None else start), KEEPALIVE):
+        if item is TICK:
+            yield ": keepalive\n\n"
+            continue
+        _, event = item
         kind = event["type"]
         if kind == "delta":
             yield chunk(event["delta"], logprobs=event.get("logprobs"))
@@ -154,12 +168,17 @@ async def _openai_stream(eng, turn, model, include_usage):
 
 async def _forward(request: Request, path: str, content: bytes | None = None):
     """Stream a request to the LLM server and its response back, untouched."""
-    client = engine(request).client
+    eng = engine(request)
+    client = eng.client
+    skip = _SKIP_HEADERS
+    if eng.settings.api_key or eng.settings.upstream_key:
+        # the client's key is chatsaver's (or chatsaver has the LLM's own): never pass it on
+        skip = skip | {"authorization", "x-api-key"}
     upstream = client.build_request(
         request.method,
         path,
         params=request.query_params,
-        headers={k: v for k, v in request.headers.items() if k.lower() not in _SKIP_HEADERS},
+        headers={k: v for k, v in request.headers.items() if k.lower() not in skip},
         content=content if content is not None else await request.body(),
     )
     try:

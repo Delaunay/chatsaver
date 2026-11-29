@@ -253,7 +253,12 @@ class _ChatsaverMixin:
 
     def _setup(self, kwargs: dict, session: str | None, resume_retries, resume_backoff, on_reconnect) -> dict:
         kwargs["base_url"] = kwargs.get("base_url") or os.environ.get("CHATSAVER_URL") or DEFAULT_URL
-        kwargs["api_key"] = kwargs.get("api_key") or os.environ.get("OPENAI_API_KEY") or "chatsaver"
+        kwargs["api_key"] = (
+            kwargs.get("api_key")
+            or os.environ.get("CHATSAVER_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or "chatsaver"
+        )
         headers = dict(kwargs.get("default_headers") or {})
         if session:
             headers[SESSION_HEADER] = session

@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chatsaver relay</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+  --accent: #2f5fd0; --ok: #1f8a4c; --warn: #b7791f; --bad: #c0392b; --user: #eef2fb; --code: #f0efeb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --panel: #1f1f1d; --text: #e9e8e4; --muted: #9a9993; --line: #34332f;
+    --accent: #7ea2ff; --ok: #4cc38a; --warn: #e2b04a; --bad: #ff6b5e; --user: #232a3b; --code: #2a2926;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+input, select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+nav { display: flex; gap: 4px; }
+nav button { border: none; background: none; padding: 6px 10px; border-radius: 6px; color: var(--muted); }
+nav button.active { background: var(--bg); color: var(--text); font-weight: 600; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+.spacer { flex: 1; }
+main { flex: 1; min-height: 0; display: flex; }
+.view { display: none; flex: 1; min-height: 0; }
+.view.active { display: flex; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+#keybar { display: none; padding: 8px 16px; background: var(--code); border-bottom: 1px solid var(--line); gap: 8px; align-items: center; }
+#keybar.show { display: flex; }
+
+/* chat */
+#chat aside { width: 240px; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
+#chat aside .top { padding: 10px; display: flex; gap: 6px; }
+#convs { overflow: auto; flex: 1; }
+.conv { padding: 8px 12px; cursor: pointer; border-left: 3px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv.active { border-left-color: var(--accent); background: var(--bg); }
+.conv:hover { background: var(--bg); }
+#chatmain { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#chatopts { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); align-items: center; flex-wrap: wrap; }
+#chatopts input#system { flex: 1; min-width: 160px; }
+#messages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 860px; width: 100%; margin: 0 auto; }
+.msg .role { font-size: 12px; color: var(--muted); margin-bottom: 2px; display: flex; gap: 8px; align-items: center; }
+.msg .body { white-space: pre-wrap; word-wrap: break-word; padding: 10px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.msg.user .body { background: var(--user); }
+.msg .body pre { background: var(--code); padding: 8px; border-radius: 6px; overflow: auto; white-space: pre; margin: 6px 0; }
+.msg details { margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+.msg details div { white-space: pre-wrap; }
+.status { font-size: 12px; }
+.status.bad { color: var(--bad); } .status.warn { color: var(--warn); }
+#composer { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+#composer textarea { flex: 1; resize: vertical; min-height: 44px; max-height: 40vh; }
+
+/* tables / panels */
+.page { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.split { flex: 1; display: flex; min-height: 0; }
+.split > .list { flex: 1; overflow: auto; padding: 16px; min-width: 0; }
+.split > .detail { width: 46%; border-left: 1px solid var(--line); overflow: auto; padding: 16px; background: var(--panel); display: none; }
+.split > .detail.show { display: block; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 12px; color: var(--muted); }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
+tr.sel td { background: var(--user); }
+td.preview { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.done { color: var(--ok); border-color: var(--ok); }
+.badge.failed, .badge.interrupted { color: var(--bad); border-color: var(--bad); }
+.badge.waiting { color: var(--warn); border-color: var(--warn); }
+.badge.streaming, .badge.connecting, .badge.pending { color: var(--accent); border-color: var(--accent); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.card h3 { margin: 0 0 8px; font-size: 14px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+.kv div:nth-child(odd) { color: var(--muted); }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.block { white-space: pre-wrap; word-wrap: break-word; background: var(--code); border-radius: 6px; padding: 8px; margin: 4px 0 10px; max-height: 420px; overflow: auto; }
+h4 { margin: 12px 0 4px; font-size: 13px; }
+@media (max-width: 760px) {
+  #chat aside { display: none; }
+  .split > .detail.show { position: fixed; inset: 0; width: auto; z-index: 5; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>chatsaver relay</h1>
+  <nav>
+    <button data-view="chat" class="active">Chat</button>
+    <button data-view="requests">Requests</button>
+    <button data-view="connection">Connection</button>
+  </nav>
+  <span class="spacer"></span>
+  <span class="pill" id="linkpill"><span class="dot" id="linkdot"></span><span id="linktext">checking…</span></span>
+  <span class="pill" id="activepill" title="requests in flight">0 in flight</span>
+</header>
+<div id="keybar">
+  <span>This relay needs an API key:</span>
+  <input id="keyinput" type="password" placeholder="relay API key" size="30">
+  <button class="primary" id="keysave">Save</button>
+</div>
+<main>
+  <!-- CHAT -->
+  <section class="view active" id="chat">
+    <aside>
+      <div class="top"><button class="primary" id="newchat" style="flex:1">New chat</button></div>
+      <div id="convs"></div>
+    </aside>
+    <div id="chatmain">
+      <div id="chatopts">
+        <label class="small muted">Model</label>
+        <select id="model"></select>
+        <input id="system" placeholder="System prompt (optional, new conversations)">
+        <button id="delchat" title="Delete this conversation from the browser">Delete</button>
+      </div>
+      <div id="messages"></div>
+      <div id="composer">
+        <textarea id="input" placeholder="Message… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="primary" id="send">Send</button>
+          <button id="stop" disabled>Stop</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- REQUESTS -->
+  <section class="view" id="requests">
+    <div class="split">
+      <div class="list">
+        <div class="toolbar" style="margin-bottom:10px">
+          <select id="reqfilter">
+            <option value="">All states</option>
+            <option value="active">In flight</option>
+            <option value="problems">Reconnected or failed</option>
+            <option value="failed">Failed / interrupted</option>
+            <option value="done">Done</option>
+          </select>
+          <input id="reqsearch" placeholder="Search last message…" size="28">
+          <span class="muted small" id="reqcount"></span>
+        </div>
+        <table>
+          <thead><tr><th>Started</th><th>State</th><th>Model</th><th>Last message</th><th>Msgs</th><th>Reconnects</th><th>Took</th></tr></thead>
+          <tbody id="reqrows"></tbody>
+        </table>
+      </div>
+      <div class="detail" id="reqdetail"></div>
+    </div>
+  </section>
+
+  <!-- CONNECTION -->
+  <section class="view" id="connection">
+    <div class="page">
+      <div class="card">
+        <div class="toolbar" style="justify-content:space-between"><h3>Link to chatsaver</h3><button id="checknow">Check now</button></div>
+        <div class="kv" id="healthkv"></div>
+      </div>
+      <div class="card">
+        <h3>Requests in flight</h3>
+        <div id="activelist" class="muted">none</div>
+      </div>
+      <div class="card">
+        <h3>Events</h3>
+        <table><thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead><tbody id="eventrows"></tbody></table>
+      </div>
+      <div class="card">
+        <div class="toolbar" style="justify-content:space-between"><h3>Sessions saved by chatsaver (server side)</h3><button id="loadsessions">Load</button></div>
+        <div id="sessions" class="muted small">Saved on the compute node; reachable only while the link is up.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid instanceof Node ? kid : String(kid));
+  return e;
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString() : "";
+const fmtDur = (s) => {
+  if (s == null || isNaN(s)) return "";
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m " + (s % 60) + "s";
+  return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+};
+
+// ---------- API ----------
+function headers(extra = {}) {
+  const h = { ...extra };
+  const key = store.get("relayKey", "");
+  if (key) h["Authorization"] = "Bearer " + key;
+  return h;
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: headers(opts.headers || {}) });
+  if (r.status === 401) { $("#keybar").classList.add("show"); throw new Error("API key required"); }
+  return r;
+}
+async function json(path, opts) { const r = await api(path, opts); return r.json(); }
+$("#keysave").onclick = () => { store.set("relayKey", $("#keyinput").value.trim()); $("#keybar").classList.remove("show"); refreshStatus(); loadModels(); };
+
+// ---------- tabs ----------
+let view = store.get("relayView", "chat");
+function show(name) {
+  view = name; store.set("relayView", name);
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === name));
+  if (name === "requests") refreshRequests();
+  if (name === "connection") refreshConnection();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.view));
+
+// ---------- status ----------
+let status = null;
+async function refreshStatus() {
+  try {
+    status = await json("/relay/status");
+  } catch (e) {
+    $("#linkdot").className = "dot bad"; $("#linktext").textContent = "relay unreachable"; return;
+  }
+  const h = status.health, now = Date.now() / 1000;
+  const dot = $("#linkdot"), text = $("#linktext");
+  if (h.ok === true) { dot.className = "dot ok"; text.textContent = "chatsaver reachable"; }
+  else if (h.ok === false) { dot.className = "dot bad"; text.textContent = "chatsaver unreachable for " + fmtDur(now - h.since); }
+  else { dot.className = "dot"; text.textContent = "checking…"; }
+  const waiting = status.active.filter(r => r.state === "waiting").length;
+  $("#activepill").textContent = status.active.length + " in flight" + (waiting ? ` · ${waiting} waiting` : "");
+  $("#activepill").style.borderColor = waiting ? "var(--warn)" : "";
+  if (view === "connection") renderConnection();
+}
+
+// ---------- chat ----------
+let convs = store.get("relayConvs", []);
+let current = store.get("relayCurrent", null);
+let inflight = null;  // {controller, requestId, convId}
+
+function saveConvs() { store.set("relayConvs", convs); store.set("relayCurrent", current); }
+function conv() { return convs.find(c => c.id === current); }
+function newConv(messages = [], title = "") {
+  const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title, messages, created: Date.now() };
+  const sys = $("#system").value.trim();
+  if (sys && !messages.length) c.messages.push({ role: "system", content: sys });
+  convs.unshift(c); current = c.id; saveConvs(); renderConvs(); renderMessages();
+  return c;
+}
+function renderConvs() {
+  const box = $("#convs"); box.replaceChildren();
+  for (const c of convs) {
+    const first = c.messages.find(m => m.role === "user");
+    const label = c.title || (first ? String(first.content).slice(0, 60) : "New chat");
+    box.append(el("div", { class: "conv" + (c.id === current ? " active" : ""), title: label, onclick: () => { current = c.id; saveConvs(); renderConvs(); renderMessages(); } }, label));
+  }
+}
+function formatBody(text) {
+  // ``` fenced blocks as <pre>, the rest as text
+  const frag = document.createDocumentFragment();
+  const parts = String(text || "").split(/```/);
+  parts.forEach((part, i) => {
+    if (i % 2) frag.append(el("pre", {}, part.replace(/^[\w+-]*\n/, "")));
+    else if (part) frag.append(document.createTextNode(part));
+  });
+  return frag;
+}
+function messageNode(m, extra) {
+  const body = el("div", { class: "body" });
+  if (m.reasoning_content) body.append(el("details", {}, el("summary", {}, "reasoning"), el("div", {}, m.reasoning_content)));
+  body.append(formatBody(m.content));
+  if (m.tool_calls) body.append(el("pre", {}, JSON.stringify(m.tool_calls, null, 2)));
+  return el("div", { class: "msg " + m.role }, el("div", { class: "role" }, m.role, extra || null), body);
+}
+function renderMessages() {
+  const box = $("#messages"); box.replaceChildren();
+  const c = conv();
+  if (!c) { box.append(el("div", { class: "muted", style: "margin:auto" }, "Start a conversation. Requests go through the relay, so they survive the tunnel dropping.")); return; }
+  for (const m of c.messages) if (m.role !== "system") box.append(messageNode(m));
+  box.scrollTop = box.scrollHeight;
+}
+async function loadModels() {
+  try {
+    const data = await json("/v1/models");
+    const sel = $("#model"), keep = store.get("relayModel", "");
+    sel.replaceChildren(...(data.data || []).map(m => el("option", { value: m.id }, m.id)));
+    if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  } catch (e) { /* link down: retried by the status loop */ }
+}
+$("#model").onchange = () => store.set("relayModel", $("#model").value);
+
+async function send() {
+  const text = $("#input").value.trim();
+  if (!text || inflight) return;
+  const c = conv() || newConv();
+  c.messages.push({ role: "user", content: text });
+  $("#input").value = "";
+  saveConvs(); renderConvs(); renderMessages();
+  await generate(c);
+}
+async function generate(c, attempt = 0) {
+  const statusEl = el("span", { class: "status" }, "sending…");
+  const node = messageNode({ role: "assistant", content: "" }, statusEl);
+  const bodyEl = node.querySelector(".body");
+  $("#messages").append(node);
+  const controller = new AbortController();
+  inflight = { controller, requestId: null, convId: c.id };
+  $("#send").disabled = true; $("#stop").disabled = false;
+  const answer = { role: "assistant", content: "" };
+  let reasoning = "", poll = null, failed = null, restarted = false;
+  const body = { messages: c.messages, stream: true };
+  if ($("#model").value) body.model = $("#model").value;
+  try {
+    const r = await api("/v1/chat/completions", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal: controller.signal });
+    inflight.requestId = r.headers.get("X-Relay-Request");
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error((e.error && e.error.message) || ("HTTP " + r.status)); }
+    statusEl.textContent = "";
+    poll = setInterval(async () => {  // show what the relay is doing while we wait
+      if (!inflight || !inflight.requestId) return;
+      try {
+        const info = await json("/relay/requests/" + inflight.requestId);
+        if (info.state === "waiting") { statusEl.className = "status warn"; statusEl.textContent = `link down, retrying (reconnect #${info.reconnects}): ${info.error || ""}`; }
+        else if (info.state === "connecting") { statusEl.className = "status"; statusEl.textContent = "connecting…"; }
+        else if (info.reconnects) { statusEl.className = "status"; statusEl.textContent = `recovered after ${info.reconnects} reconnect(s)`; }
+      } catch {}
+    }, 2000);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const event = buf.slice(0, i); buf = buf.slice(i + 2);
+        for (const line of event.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") continue;
+          const chunk = JSON.parse(data);
+          if (chunk.error) {
+            if (chunk.error.type === "chatsaver_reset") restarted = true; else failed = chunk.error.message || "failed";
+            continue;
+          }
+          const d = (chunk.choices && chunk.choices[0] && chunk.choices[0].delta) || {};
+          if (d.content) answer.content += d.content;
+          if (d.reasoning_content || d.reasoning) reasoning += d.reasoning_content || d.reasoning;
+          if (d.tool_calls) answer.tool_calls = (answer.tool_calls || []).concat(d.tool_calls);
+        }
+      }
+      bodyEl.replaceChildren();
+      if (reasoning) bodyEl.append(el("details", {}, el("summary", {}, "reasoning"), el("div", {}, reasoning)));
+      bodyEl.append(formatBody(answer.content));
+      const box = $("#messages"); box.scrollTop = box.scrollHeight;
+    }
+  } catch (e) {
+    failed = controller.signal.aborted ? "stopped" : e.message;
+  } finally {
+    clearInterval(poll);
+    inflight = null; $("#send").disabled = false; $("#stop").disabled = true;
+  }
+  if (restarted && attempt < 3) {  // the server restarted the generation: ask again, the relay reattaches
+    node.remove();
+    return generate(c, attempt + 1);
+  }
+  if (failed) {
+    statusEl.className = "status bad"; statusEl.textContent = failed;
+    if (answer.content) { answer.content += "\n\n[incomplete: " + failed + "]"; }
+    else return;  // nothing to keep: the user can send again
+  }
+  if (reasoning) answer.reasoning_content = reasoning;
+  c.messages.push(answer);
+  saveConvs();
+}
+$("#send").onclick = send;
+$("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("#stop").onclick = async () => {
+  if (!inflight) return;
+  const id = inflight.requestId;
+  inflight.controller.abort();
+  if (id) try { await api(`/relay/requests/${id}/cancel`, { method: "POST" }); } catch {}
+};
+$("#newchat").onclick = () => newConv();
+$("#delchat").onclick = () => {
+  if (!conv() || !confirm("Delete this conversation from the browser? (the relay journal keeps the requests)")) return;
+  convs = convs.filter(c => c.id !== current); current = convs[0] ? convs[0].id : null;
+  saveConvs(); renderConvs(); renderMessages();
+};
+
+// ---------- requests ----------
+let requests = [], selected = null;
+async function refreshRequests() {
+  try { requests = await json("/relay/requests?limit=500"); } catch { return; }
+  renderRequests();
+  if (selected) showRequest(selected, true);
+}
+function renderRequests() {
+  const f = $("#reqfilter").value, q = $("#reqsearch").value.toLowerCase();
+  const rows = requests.filter(r => {
+    if (f === "active" && !["pending", "connecting", "streaming", "waiting"].includes(r.state)) return false;
+    if (f === "problems" && !(r.reconnects || r.failures || ["failed", "interrupted"].includes(r.state))) return false;
+    if (f === "failed" && !["failed", "interrupted", "cancelled"].includes(r.state)) return false;
+    if (f === "done" && r.state !== "done") return false;
+    return !q || String(r.preview || "").toLowerCase().includes(q);
+  });
+  $("#reqcount").textContent = rows.length + " request(s)";
+  $("#reqrows").replaceChildren(...rows.map(r => el("tr", { class: "click" + (r.id === selected ? " sel" : ""), onclick: () => showRequest(r.id) },
+    el("td", { class: "small" }, fmtTime(r.created)),
+    el("td", {}, el("span", { class: "badge " + r.state }, r.state)),
+    el("td", { class: "small" }, r.model || ""),
+    el("td", { class: "preview", title: r.preview || "" }, r.preview || ""),
+    el("td", {}, r.messages),
+    el("td", {}, r.reconnects ? el("span", { style: "color:var(--warn)" }, r.reconnects) : "0"),
+    el("td", { class: "small" }, fmtDur((r.updated || 0) - (r.created || 0))),
+  )));
+}
+$("#reqfilter").onchange = renderRequests;
+$("#reqsearch").oninput = renderRequests;
+
+async function showRequest(id, quiet) {
+  selected = id;
+  if (!quiet) renderRequests();
+  let r;
+  try { r = await json("/relay/requests/" + encodeURIComponent(id)); } catch { return; }
+  const box = $("#reqdetail"); box.classList.add("show");
+  const active = ["pending", "connecting", "streaming", "waiting"].includes(r.state);
+  const resp = (r.response && r.response.message) || {};
+  const msgs = (r.request && r.request.messages) || [];
+  box.replaceChildren(
+    el("div", { class: "toolbar", style: "justify-content:space-between" },
+      el("h3", { style: "margin:0" }, "Request ", el("span", { class: "badge " + r.state }, r.state)),
+      el("div", { class: "toolbar" },
+        el("button", { onclick: () => openInChat(r) }, "Open in chat"),
+        active ? el("button", { onclick: async () => { await api(`/relay/requests/${r.id}/cancel`, { method: "POST" }); refreshRequests(); } }, "Cancel") : null,
+        el("button", { onclick: () => { selected = null; box.classList.remove("show"); renderRequests(); } }, "Close"))),
+    el("div", { class: "kv small", style: "margin:10px 0" },
+      el("div", {}, "id"), el("div", {}, r.id),
+      el("div", {}, "started"), el("div", {}, fmtTime(r.created)),
+      el("div", {}, "updated"), el("div", {}, fmtTime(r.updated)),
+      el("div", {}, "model"), el("div", {}, r.model || ""),
+      el("div", {}, "connections"), el("div", {}, `${r.connections} (${r.reconnects} reconnect(s), ${r.failures} generation failure(s))`),
+      el("div", {}, "chatsaver"), el("div", {}, r.session ? `session ${r.session}, turn ${r.turn}` : "not reached"),
+      r.error ? el("div", {}, "error") : null, r.error ? el("div", { style: "color:var(--bad)" }, r.error) : null,
+      r.waiting_since ? el("div", {}, "waiting for") : null, r.waiting_since ? el("div", {}, fmtDur(Date.now() / 1000 - r.waiting_since)) : null),
+    el("h4", {}, "Answer" + (r.response && r.response.finish_reason ? ` (${r.response.finish_reason})` : "")),
+    resp.reasoning_content ? el("details", {}, el("summary", {}, "reasoning"), el("div", { class: "block" }, resp.reasoning_content)) : null,
+    el("div", { class: "block" }, resp.content || (active ? "…" : "(empty)")),
+    resp.tool_calls ? el("div", { class: "block" }, JSON.stringify(resp.tool_calls, null, 2)) : null,
+    el("h4", {}, `Prompt (${msgs.length} messages)`),
+    ...msgs.slice(-6).map(m => el("div", {}, el("div", { class: "small muted" }, m.role), el("div", { class: "block" }, typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? m.tool_calls, null, 2)))),
+    msgs.length > 6 ? el("div", { class: "muted small" }, `(${msgs.length - 6} earlier messages not shown)`) : null,
+    (r.errors && r.errors.length) ? el("h4", {}, "Connection log") : null,
+    (r.errors && r.errors.length) ? el("table", {}, el("tbody", {}, ...r.errors.slice().reverse().map(e => el("tr", {}, el("td", { class: "small" }, fmtTime(e.time)), el("td", { class: "small" }, e.error))))) : null,
+  );
+}
+function openInChat(r) {
+  const msgs = ((r.request && r.request.messages) || []).slice();
+  const resp = r.response && r.response.message;
+  if (resp && (resp.content || resp.tool_calls)) msgs.push(resp);
+  newConv(msgs, "from " + r.id);
+  if (r.model) { store.set("relayModel", r.model); if ([...$("#model").options].some(o => o.value === r.model)) $("#model").value = r.model; }
+  show("chat");
+}
+
+// ---------- connection ----------
+let events = [];
+async function refreshConnection() {
+  try { events = await json("/relay/events?limit=300"); } catch {}
+  renderConnection();
+}
+function renderConnection() {
+  if (!status) return;
+  const h = status.health, now = Date.now() / 1000;
+  $("#healthkv").replaceChildren(
+    el("div", {}, "chatsaver URL"), el("div", {}, status.upstream),
+    el("div", {}, "state"), el("div", {}, h.ok === true ? el("span", { style: "color:var(--ok)" }, "reachable") : h.ok === false ? el("span", { style: "color:var(--bad)" }, "unreachable") : "unknown"),
+    el("div", {}, h.ok ? "up for" : "down for"), el("div", {}, fmtDur(now - h.since)),
+    el("div", {}, "last reachable"), el("div", {}, h.last_ok ? fmtTime(h.last_ok) + ` (${fmtDur(now - h.last_ok)} ago)` : "never"),
+    h.error ? el("div", {}, "last error") : null, h.error ? el("div", { class: "small" }, h.error) : null,
+    el("div", {}, "authentication"), el("div", {}, `relay: ${status.auth.relay ? "key required" : "open"} · to chatsaver: ${status.auth.upstream ? "relay's key" : "agent's own key"}`),
+    el("div", {}, "requests keep retrying for"), el("div", {}, fmtDur(status.settings.max_wait)),
+    el("div", {}, "journal"), el("div", { class: "small" }, status.settings.relay_dir),
+  );
+  $("#activelist").replaceChildren(...(status.active.length ? status.active.map(r => el("div", { style: "margin:4px 0" },
+    el("span", { class: "badge " + r.state }, r.state), " ",
+    el("a", { href: "#", onclick: (e) => { e.preventDefault(); show("requests"); showRequest(r.id); } }, r.id), " ",
+    el("span", { class: "muted small" }, (r.preview || "").slice(0, 80)),
+    r.waiting_since ? el("span", { class: "small", style: "color:var(--warn)" }, ` · waiting ${fmtDur(now - r.waiting_since)}`) : null)) : ["none"]));
+  const describe = (e) => Object.entries(e).filter(([k]) => !["time", "event"].includes(k)).map(([k, v]) => k === "after" ? `after ${fmtDur(v)}` : `${k}: ${v}`).join(" · ");
+  $("#eventrows").replaceChildren(...events.map(e => el("tr", {},
+    el("td", { class: "small" }, fmtTime(e.time)),
+    el("td", {}, el("span", { class: "badge " + ({ upstream_up: "done", request_recovered: "done", upstream_down: "failed", request_failed: "failed", request_rejected: "failed", request_waiting: "waiting" }[e.event] || "") }, e.event)),
+    el("td", { class: "small" }, describe(e)))));
+}
+$("#checknow").onclick = async () => { try { await json("/relay/check", { method: "POST" }); } catch {} refreshStatus(); refreshConnection(); };
+$("#loadsessions").onclick = async () => {
+  const box = $("#sessions");
+  try {
+    const r = await api("/upstream/sessions");
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error?.message || "HTTP " + r.status);
+    const list = await r.json();
+    box.replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Session"), el("th", {}, "Turns"), el("th", {}, "Updated"), el("th", {}, ""))),
+      el("tbody", {}, ...list.map(s => el("tr", {},
+        el("td", { class: "small" }, s.id), el("td", {}, s.turns ?? ""), el("td", { class: "small" }, fmtTime(s.updated)),
+        el("td", {}, el("button", { onclick: async () => {
+          const msgs = await json(`/upstream/sessions/${encodeURIComponent(s.id)}/messages`);
+          newConv(msgs, "session " + s.id); show("chat");
+        } }, "Open in chat")))))));
+  } catch (e) { box.textContent = "Could not load sessions: " + e.message; }
+};
+
+// ---------- start ----------
+renderConvs(); renderMessages(); show(view);
+refreshStatus(); loadModels();
+setInterval(refreshStatus, 3000);
+setInterval(() => { if (view === "requests") refreshRequests(); if (view === "connection") refreshConnection(); }, 3000);
+setInterval(() => { if (!$("#model").options.length) loadModels(); }, 10000);
+</script>
+</body>
+</html>

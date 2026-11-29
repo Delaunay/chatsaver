@@ -43,3 +43,17 @@ def test_command_address():
 
     assert command_address(["x", "--host", "h", "--port", "5"]) == ("h", 5)
     assert command_address(["x"]) == (None, None)
+
+
+def test_upstream_key():
+    from chatsaver.settings import command_option
+
+    assert command_option(["x", "--api-key", "a", "--api-key=b"], "--api-key") == "b"
+    assert command_option(["x"], "--api-key") is None
+    assert Settings(upstream_api_key="explicit", llm_args="--api-key other", backend="vllm").upstream_key == "explicit"
+    assert Settings(backend="llamacpp", llm_args="-ngl 99 --api-key s3cret").upstream_key == "s3cret"
+    assert Settings(llm_command="llama-server -m m --api-key=k").upstream_key == "k"
+    assert Settings(upstream="http://h").upstream_key == ""
+    env = {}
+    Settings(api_key="a", upstream_api_key="b").to_env(env)
+    assert Settings.from_env(env).api_key == "a" and Settings.from_env(env).upstream_api_key == "b"
