@@ -117,3 +117,54 @@ def test_upstream_failure(client, fake_llm):
     assert client.post("/v1/chat/completions", json={}).status_code == 400
     # a failed request is generated again when retried
     assert chat(client, [U1]).status_code == 200
+
+
+def test_stream_offset_header(client):
+    response = chat(client, [U1], stream=True)
+    assert response.headers["X-Chatsaver-Offset"] == "0"
+
+
+def test_keepalive_while_waiting(client, fake_llm, monkeypatch):
+    import threading
+
+    import chatsaver.server.routes.openai as routes
+
+    monkeypatch.setattr(routes, "KEEPALIVE", 0.02)
+    fake_llm.script = ["hold"]
+    threading.Timer(0.3, fake_llm.release.set).start()
+    response = chat(client, [U1], stream=True)
+    assert ": keepalive" in response.text
+    chunks, done = stream_chunks(response.text)
+    assert done and "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks) == "echo: one"
+
+
+def test_forward_authorization(settings, fake_llm):
+    from fastapi.testclient import TestClient
+
+    from chatsaver.server.app import create_app
+
+    seen = []
+    original = fake_llm.handle_async_request
+
+    async def spy(request):
+        seen.append(request.headers.get("authorization"))
+        return await original(request)
+
+    fake_llm.handle_async_request = spy
+
+    # no keys anywhere: transparent, the client's header goes to the LLM server
+    with TestClient(create_app(settings, transport=fake_llm)) as c:
+        c.get("/v1/models", headers={"Authorization": "Bearer client"})
+    assert seen[-1] == "Bearer client"
+
+    # chatsaver has its own key: it is checked, never passed on; the LLM's key is used instead
+    settings.api_key, settings.upstream_api_key = "front", "back"
+    with TestClient(create_app(settings, transport=fake_llm)) as c:
+        assert c.get("/v1/models").status_code == 401
+        assert c.get("/health").status_code == 200
+        auth = {"Authorization": "Bearer front"}
+        assert c.get("/v1/models", headers=auth).status_code == 200
+        assert seen[-1] == "Bearer back"
+        response = c.post("/v1/chat/completions", json={"messages": [U1]}, headers=auth)
+        assert response.json()["choices"][0]["message"]["content"] == "echo: one"
+        assert seen[-1] == "Bearer back"  # generations too

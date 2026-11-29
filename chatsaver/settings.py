@@ -20,22 +20,21 @@ def default_sessions_dir() -> str:
     return str(Path(data_home) / "chatsaver" / "sessions")
 
 
+def command_option(argv: list[str], name: str) -> str | None:
+    """Value of ``name`` (``--name value`` or ``--name=value``) in a command line, last one wins."""
+    found = None
+    for i, arg in enumerate(argv):
+        if arg == name and i + 1 < len(argv):
+            found = argv[i + 1]
+        elif arg.startswith(name + "="):
+            found = arg.split("=", 1)[1]
+    return found
+
+
 def command_address(argv: list[str]) -> tuple[str | None, int | None]:
     """``--host`` / ``--port`` given in an LLM server command line (vLLM, SGLang, llama.cpp)."""
-    host = port = None
-    for i, arg in enumerate(argv):
-        for name in ("--host", "--port"):
-            value = None
-            if arg == name and i + 1 < len(argv):
-                value = argv[i + 1]
-            elif arg.startswith(name + "="):
-                value = arg.split("=", 1)[1]
-            if value is not None:
-                if name == "--host":
-                    host = value
-                elif value.isdigit():
-                    port = int(value)
-    return host, port
+    port = command_option(argv, "--port")
+    return command_option(argv, "--host"), int(port) if port and port.isdigit() else None
 
 
 @dataclass
@@ -51,10 +50,13 @@ class Settings:
     llm_log: str = ""  # LLM server log file (default: <sessions_dir>/llm-server.log)
     llm_startup_timeout: float = 1800.0  # Seconds to wait for the LLM server to be healthy
     llm_restart: bool = True  # Restart the LLM server when it dies
+    llm_echo: bool = True  # Print the LLM server's output on chatsaver's stdout (always saved to llm_log)
     stall_timeout: float = 600.0  # Abort a turn when no token arrives for that many seconds
     max_retries: int = 2  # Automatic retries of a turn that failed or stalled
     dedup_window: float = 600.0  # Identical OpenAI requests within that many seconds reattach (0: off)
     resume_interrupted: bool = False  # Restart turns interrupted by a wrapper crash on startup
+    api_key: str = ""  # Key clients must send (Authorization: Bearer <key>); empty: no authentication
+    upstream_api_key: str = ""  # Key sent to the LLM server (default: the --api-key of the launched command)
 
     @property
     def launches_llm(self) -> bool:
@@ -79,6 +81,19 @@ class Settings:
         if host in ("0.0.0.0", "::", ""):
             host = "127.0.0.1"
         return f"http://{host}:{port}"
+
+    @property
+    def upstream_key(self) -> str:
+        """Key chatsaver sends to the LLM server: explicit, or read from the command it launches."""
+        if self.upstream_api_key:
+            return self.upstream_api_key
+        if self.llm_command:
+            argv = self.raw_command()
+        elif self.backend:
+            argv = shlex.split(self.llm_args)
+        else:
+            return ""
+        return command_option(argv, "--api-key") or ""
 
     @classmethod
     def from_env(cls, environ=None) -> Settings:

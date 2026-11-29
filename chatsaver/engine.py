@@ -147,9 +147,11 @@ class Engine:
         self.index = ConversationIndex()
         self._closing = False
         self._model: str | None = settings.model or None
+        key = settings.upstream_key
         self.client = httpx.AsyncClient(
             base_url=settings.upstream_url,
             transport=transport,
+            headers={"Authorization": f"Bearer {key}"} if key else None,
             timeout=httpx.Timeout(connect=30.0, read=settings.stall_timeout, write=60.0, pool=60.0),
         )
 

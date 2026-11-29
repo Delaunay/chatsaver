@@ -65,3 +65,28 @@ def test_launch_command():
     assert launch_command(Settings(backend="vllm", model="m"))[:3] == ["vllm", "serve", "m"]
     with pytest.raises(ValueError):
         launch_command(Settings(backend="vllm", model="m", llm_command="x"))
+
+
+async def test_output_is_echoed_and_logged(tmp_path, capsys):
+    script = "import time\nprint('INFO loading model', flush=True)\nimport sys\nprint('WARN on stderr', file=sys.stderr, flush=True)\ntime.sleep(30)"  # noqa: E501
+    server = LLMServer([sys.executable, "-c", script], "http://127.0.0.1:9", tmp_path / "llm.log", echo=True)
+    server._spawn()
+    log = tmp_path / "llm.log"
+    for _ in range(200):
+        if log.read_text().count("WARN on stderr") == 2:  # once in the command header, once printed
+            break
+        await asyncio.sleep(0.05)
+    await server.stop()
+    server._pump.join(timeout=10)
+    out = capsys.readouterr().out
+    assert "INFO loading model" in out and "WARN on stderr" in out
+    assert "INFO loading model" in log.read_text()
+
+
+async def test_quiet(tmp_path, capsys):
+    command = [sys.executable, "-c", "print('hidden', flush=True)"]
+    server = LLMServer(command, "http://x", tmp_path / "l.log", echo=False)
+    server._spawn()
+    server._pump.join(timeout=10)
+    assert "hidden" not in capsys.readouterr().out
+    assert "hidden" in (tmp_path / "l.log").read_text()
